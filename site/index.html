@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>จุดความร้อน อุทยานแห่งชาติเขาใหญ่</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 10px 14px; background: #14532d; color: white; }
+  header h1 { margin: 0; font-size: 18px; }
+  #status { font-size: 14px; margin-top: 4px; }
+  #map { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>จุดความร้อน อุทยานแห่งชาติเขาใหญ่</h1>
+  <div id="status">กำลังโหลด...</div>
+</header>
+<div id="map"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const map = L.map('map').setView([14.35, 101.4], 10);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 18,
+  attribution: '&copy; OpenStreetMap | จุดความร้อน: NASA FIRMS'
+}).addTo(map);
+
+async function readJson(file) {
+  const response = await fetch(file, { cache: 'no-store' });
+  if (!response.ok) throw new Error(file);
+  return response.json();
+}
+
+async function showBoundary() {
+  const shape = await readJson('khaoyai.geojson');
+  const layer = L.geoJSON(shape, { style: { color: '#15803d', weight: 2, fillOpacity: 0.08 } }).addTo(map);
+  map.fitBounds(layer.getBounds());
+}
+
+async function showHotspots() {
+  const data = await readJson('hotspots.json');
+  for (const p of data.points) {
+    L.circleMarker([p.lat, p.lon], { radius: 7, color: '#b91c1c', fillColor: '#ef4444', fillOpacity: 0.85 })
+      .bindPopup(`${p.time} น.<br>ดาวเทียม ${p.satellite}<br>ความเชื่อมั่น ${p.confidence}<br>FRP ${p.frp} MW`)
+      .addTo(map);
+  }
+  let text = `พบ ${data.points.length} จุด (ย้อนหลัง ${data.days} วันตามเวลา UTC) · อัปเดต ${data.updated} น.`;
+  if (data.failed.length) text += ` · ข้อมูลไม่ครบ: ${data.failed.join(', ')}`;
+  document.getElementById('status').textContent = text;
+}
+
+showBoundary().catch(() => console.log('ไม่มีไฟล์แนวเขต'));
+showHotspots().catch(() => {
+  document.getElementById('status').textContent = 'โหลดข้อมูลจุดความร้อนไม่ได้';
+});
+</script>
+</body>
+</html>
