@@ -79,10 +79,10 @@ def zone_of(lon, lat, park, buffer):
     return None
 
 
-def get_thai_hotspots(park, buffer, now):
+def get_thai_hotspots(park, buffer, now, days=DAYS):
     """คืนค่า (จุดในพื้นที่, ข้อมูลค้างไหม) เวลาใน API ไทยเป็นเวลาไทยอยู่แล้ว"""
     query = urllib.parse.urlencode({
-        "start_date": (now - timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%S"),
+        "start_date": (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S"),
         "end_date": now.strftime("%Y-%m-%dT%H:%M:%S"),
         "reserved_only": 0,
         "protected_only": 0,
@@ -110,6 +110,9 @@ def get_thai_hotspots(park, buffer, now):
                 "satellite": "SNPP" if "NPP" in satellite else satellite,
                 "confidence": str(p.get("confidence") or "-"),
                 "frp": None,      # API ไทยไม่มีค่าความแรงของไฟ
+                "subdistrict": p.get("subdistrict_name_th") or "",
+                "district": p.get("district_name_th") or "",
+                "province": p.get("province_name_th") or "",
             })
     return points, now - newest > timedelta(hours=STALE_HOURS)
 
