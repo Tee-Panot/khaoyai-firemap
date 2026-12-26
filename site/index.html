@@ -6,15 +6,16 @@
 <title>ไฟป่า อากาศ และฝุ่น อุทยานแห่งชาติเขาใหญ่</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-  body { margin: 0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  #screen { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
   header { padding: 8px 14px; background: #14532d; color: white; }
   header h1 { margin: 0; font-size: 18px; }
   header div { font-size: 13px; margin-top: 3px; }
-  #main { flex: 1; display: flex; min-height: 0; }
-  #map { flex: 1; }
-  #windy { width: 45%; border: 0; border-left: 3px solid #14532d; }
+  #map { flex: 1; min-height: 320px; }
+  #windy-box { border-top: 12px solid #e5e7eb; }
+  .windy-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 14px; background: #14532d; color: white; font-size: 15px; }
+  #windy { display: block; width: 100%; height: 85vh; height: 85dvh; border: 0; }
   button { cursor: pointer; }
-  @media (max-width: 700px) { #main { flex-direction: column; } #windy { width: 100%; height: 55%; } }
   .station { width: 14px; height: 14px; background: #1d4ed8; border: 2px solid white; border-radius: 3px; box-shadow: 0 0 3px #000; }
   .pm { min-width: 26px; padding: 2px 4px; border: 2px solid white; border-radius: 12px; font-size: 12px; font-weight: bold; text-align: center; box-shadow: 0 0 3px #000; }
   table { border-collapse: collapse; }
@@ -22,16 +23,23 @@
 </style>
 </head>
 <body>
+<div id="screen">
 <header>
   <h1>ไฟป่า อากาศ และฝุ่น · อุทยานแห่งชาติเขาใหญ่</h1>
   <div id="status">กำลังโหลดจุดความร้อน...</div>
-  <div><button id="windy-button">เปิด/ปิด แผนที่อากาศ Windy</button> <span id="weather">กำลังโหลดค่าฝุ่น...</span></div>
+  <div><button id="windy-button">ดูแผนที่อากาศ Windy ↓</button> <span id="weather">กำลังโหลดค่าฝุ่น...</span></div>
   <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูฝุ่นและพยากรณ์ Windy)<span id="air-note"></span></div>
 </header>
-<div id="main">
-  <div id="map"></div>
-  <iframe id="windy" title="พยากรณ์อากาศจาก Windy.com" hidden></iframe>
+<div id="map"></div>
 </div>
+
+<section id="windy-box" hidden>
+  <div class="windy-bar">
+    <b>พยากรณ์อากาศจาก Windy.com</b>
+    <span><button id="windy-back">↑ กลับไปแผนที่ไฟป่า</button> <button id="windy-close">ปิด Windy</button></span>
+  </div>
+  <iframe id="windy" title="พยากรณ์อากาศจาก Windy.com"></iframe>
+</section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -64,22 +72,27 @@ function safe(text) {
 }
 
 // ---------- อากาศจาก Windy.com ----------
+// Windy อยู่ในกล่องแยกใต้แผนที่ไฟป่า จะได้ไม่บังแผนที่
 const windy = document.getElementById('windy');
+const windyBox = document.getElementById('windy-box');
 
 function openWindy(lat, lon) {
   windy.src = 'https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h'
     + `&zoom=9&overlay=wind&product=ecmwf&level=surface&lat=${lat}&lon=${lon}&detailLat=${lat}&detailLon=${lon}&detail=true&marker=true&message=true`;
-  windy.hidden = false;
-  map.invalidateSize();
+  windyBox.hidden = false;
+  windyBox.scrollIntoView({ behavior: 'smooth' });
 }
 
-document.getElementById('windy-button').onclick = () => {
-  if (windy.hidden) {
-    openWindy(14.35, 101.5);
-  } else {
-    windy.hidden = true;
-    map.invalidateSize();
-  }
+function backToMap() {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+document.getElementById('windy-button').onclick = () => openWindy(14.35, 101.5);
+document.getElementById('windy-back').onclick = backToMap;
+document.getElementById('windy-close').onclick = () => {
+  windyBox.hidden = true;
+  windy.removeAttribute('src');
+  backToMap();
 };
 
 // ---------- แนวเขต ----------
