@@ -3,59 +3,151 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>จุดความร้อน อุทยานแห่งชาติเขาใหญ่</title>
+<title>ไฟป่า อากาศ และฝุ่น อุทยานแห่งชาติเขาใหญ่</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   body { margin: 0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
-  header { padding: 10px 14px; background: #14532d; color: white; }
+  header { padding: 8px 14px; background: #14532d; color: white; }
   header h1 { margin: 0; font-size: 18px; }
-  #status { font-size: 14px; margin-top: 4px; }
+  header div { font-size: 13px; margin-top: 3px; }
   #map { flex: 1; }
+  .station { width: 14px; height: 14px; background: #1d4ed8; border: 2px solid white; border-radius: 3px; box-shadow: 0 0 3px #000; }
+  .pm { min-width: 26px; padding: 2px 4px; border: 2px solid white; border-radius: 12px; font-size: 12px; font-weight: bold; text-align: center; box-shadow: 0 0 3px #000; }
+  table { border-collapse: collapse; }
+  td { padding: 1px 6px 1px 0; }
 </style>
 </head>
 <body>
 <header>
-  <h1>จุดความร้อน อุทยานแห่งชาติเขาใหญ่</h1>
-  <div id="status">กำลังโหลด...</div>
+  <h1>ไฟป่า อากาศ และฝุ่น · อุทยานแห่งชาติเขาใหญ่</h1>
+  <div id="status">กำลังโหลดจุดความร้อน...</div>
+  <div id="weather">กำลังโหลดอากาศและฝุ่น...</div>
+  <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูอากาศ) · วงกลมตัวเลข = PM2.5 จากสถานี Air4Thai</div>
 </header>
 <div id="map"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-const map = L.map('map').setView([14.35, 101.4], 10);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 18,
-  attribution: '&copy; OpenStreetMap | จุดความร้อน: NASA FIRMS'
-}).addTo(map);
+const map = L.map('map').setView([14.35, 101.5], 10);
 
-async function readJson(file) {
-  const response = await fetch(file, { cache: 'no-store' });
-  if (!response.ok) throw new Error(file);
+// ---------- แผนที่พื้นหลัง ----------
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+const topo = L.tileLayer(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: '&copy; Esri' }).addTo(map);
+const satellite = L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: '&copy; Esri' });
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap' });
+map.attributionControl.addAttribution('NASA FIRMS · Open-Meteo · CAMS · Air4Thai');
+
+const stationLayer = L.layerGroup().addTo(map);
+const hotspotLayer = L.layerGroup().addTo(map);
+const airLayer = L.layerGroup().addTo(map);
+L.control.layers(
+  { 'ภูมิประเทศ': topo, 'ภาพดาวเทียม': satellite, 'ถนน (OSM)': osm },
+  { 'หน่วยพิทักษ์ฯ': stationLayer, 'จุดความร้อน': hotspotLayer, 'PM2.5 (Air4Thai)': airLayer }
+).addTo(map);
+
+// ---------- ฟังก์ชันช่วย ----------
+async function readJson(url) {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(url);
   return response.json();
 }
 
-async function showBoundary() {
-  const shape = await readJson('khaoyai.geojson');
-  const layer = L.geoJSON(shape, { style: { color: '#15803d', weight: 2, fillOpacity: 0.08 } }).addTo(map);
-  map.fitBounds(layer.getBounds());
+function safe(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function windName(degree) {
+  const names = ['เหนือ', 'ตะวันออกเฉียงเหนือ', 'ตะวันออก', 'ตะวันออกเฉียงใต้', 'ใต้', 'ตะวันตกเฉียงใต้', 'ตะวันตก', 'ตะวันตกเฉียงเหนือ'];
+  return names[Math.round(degree / 45) % 8];
+}
+
+// ---------- แนวเขต ----------
+async function showBoundary() {
+  const park = await readJson('khaoyai.geojson');
+  const layer = L.geoJSON(park, { style: { color: '#15803d', weight: 2.5, fillOpacity: 0.05 }, interactive: false }).addTo(map);
+  map.fitBounds(layer.getBounds());
+  const buffer = await readJson('buffer500.geojson');
+  L.geoJSON(buffer, { style: { color: '#ea580c', weight: 2, dashArray: '6 6', fill: false }, interactive: false }).addTo(map);
+}
+
+// ---------- จุดความร้อน ----------
 async function showHotspots() {
   const data = await readJson('hotspots.json');
   for (const p of data.points) {
-    L.circleMarker([p.lat, p.lon], { radius: 7, color: '#b91c1c', fillColor: '#ef4444', fillOpacity: 0.85 })
-      .bindPopup(`${p.time} น.<br>ดาวเทียม ${p.satellite}<br>ความเชื่อมั่น ${p.confidence}<br>FRP ${p.frp} MW`)
-      .addTo(map);
+    const inPark = p.zone === 'park';
+    L.circleMarker([p.lat, p.lon], { radius: 7, color: inPark ? '#b91c1c' : '#c2410c', fillColor: inPark ? '#ef4444' : '#fb923c', fillOpacity: 0.85 })
+      .bindPopup(`${inPark ? 'ในเขตอุทยาน' : 'แนวกันชน 500 ม.'}<br>${p.time} น.<br>ดาวเทียม ${p.satellite}<br>ความเชื่อมั่น ${p.confidence}<br>FRP ${p.frp} MW`)
+      .addTo(hotspotLayer);
   }
-  let text = `พบ ${data.points.length} จุด (ย้อนหลัง ${data.days} วันตามเวลา UTC) · อัปเดต ${data.updated} น.`;
+  const parkCount = data.points.filter(p => p.zone === 'park').length;
+  let text = `จุดความร้อน: ในเขต ${parkCount} · แนวกันชน ${data.points.length - parkCount} (ย้อนหลัง ${data.days} วันตามเวลา UTC) · อัปเดต ${data.updated} น.`;
   if (data.failed.length) text += ` · ข้อมูลไม่ครบ: ${data.failed.join(', ')}`;
   document.getElementById('status').textContent = text;
 }
 
-showBoundary().catch(() => console.log('ไม่มีไฟล์แนวเขต'));
-showHotspots().catch(() => {
-  document.getElementById('status').textContent = 'โหลดข้อมูลจุดความร้อนไม่ได้';
-});
+// ---------- หน่วยพิทักษ์ฯ + อากาศและฝุ่นจาก Open-Meteo ----------
+async function showStations() {
+  const data = await readJson('stations.geojson');
+  const markers = data.features.map(f => {
+    const [lon, lat] = f.geometry.coordinates;
+    const icon = L.divIcon({ className: '', html: '<div class="station"></div>', iconSize: [18, 18] });
+    return L.marker([lat, lon], { icon }).bindTooltip(safe(f.properties.name)).bindPopup(`<b>${safe(f.properties.full)}</b>`).addTo(stationLayer);
+  });
+
+  const lats = data.features.map(f => f.geometry.coordinates[1]).join(',');
+  const lons = data.features.map(f => f.geometry.coordinates[0]).join(',');
+  const where = `latitude=${lats}&longitude=${lons}&timezone=Asia%2FBangkok`;
+  const [weather, air] = await Promise.all([
+    readJson(`https://api.open-meteo.com/v1/forecast?${where}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,precipitation`),
+    readJson(`https://air-quality-api.open-meteo.com/v1/air-quality?${where}&current=pm2_5`)
+  ]);
+
+  data.features.forEach((f, i) => {
+    const w = weather[i].current;
+    const pm = air[i].current.pm2_5;
+    markers[i].setPopupContent(`<b>${safe(f.properties.full)}</b>
+      <table>
+        <tr><td>อุณหภูมิ</td><td>${w.temperature_2m} °C</td></tr>
+        <tr><td>ความชื้น</td><td>${w.relative_humidity_2m} %</td></tr>
+        <tr><td>ลม</td><td>${w.wind_speed_10m} กม./ชม. จากทิศ${windName(w.wind_direction_10m)}</td></tr>
+        <tr><td>ฝนตอนนี้</td><td>${w.precipitation} มม.</td></tr>
+        <tr><td>PM2.5 (โมเดล CAMS)</td><td>${pm ?? '-'} µg/m³</td></tr>
+      </table>
+      <small>ค่าพยากรณ์จาก Open-Meteo เวลา ${w.time.replace('T', ' ')} น. ไม่ใช่เครื่องวัดที่หน่วย</small>`);
+  });
+
+  const temps = weather.map(x => x.current.temperature_2m);
+  const humid = weather.map(x => x.current.relative_humidity_2m);
+  const winds = weather.map(x => x.current.wind_speed_10m);
+  const dust = air.map(x => x.current.pm2_5).filter(x => x != null);
+  document.getElementById('weather').textContent =
+    `ตอนนี้บริเวณหน่วย: ${Math.min(...temps)}–${Math.max(...temps)} °C · ความชื้นต่ำสุด ${Math.min(...humid)} % · ลมแรงสุด ${Math.max(...winds)} กม./ชม.` +
+    (dust.length ? ` · PM2.5 ${Math.min(...dust)}–${Math.max(...dust)} µg/m³ (โมเดล)` : '');
+}
+
+// ---------- PM2.5 จากสถานีตรวจวัดจริง ----------
+function dustColor(pm) {   // เกณฑ์สีตามดัชนีคุณภาพอากาศของไทย (PM2.5 เฉลี่ย 24 ชม.)
+  if (pm <= 15) return '#7dd3fc';
+  if (pm <= 25) return '#86efac';
+  if (pm <= 37.5) return '#fde047';
+  if (pm <= 75) return '#fb923c';
+  return '#f87171';
+}
+
+async function showAir() {
+  const data = await readJson('air.json');
+  for (const s of data.stations) {
+    const icon = L.divIcon({ className: '', html: `<div class="pm" style="background:${dustColor(s.pm25)}">${Math.round(s.pm25)}</div>`, iconSize: [34, 22] });
+    L.marker([s.lat, s.lon], { icon })
+      .bindPopup(`<b>${safe(s.name)}</b><br>PM2.5 ${s.pm25} µg/m³<br>${safe(s.time)} น.`)
+      .addTo(airLayer);
+  }
+}
+
+showBoundary().catch(() => console.log('โหลดแนวเขตไม่ได้'));
+showHotspots().catch(() => { document.getElementById('status').textContent = 'โหลดข้อมูลจุดความร้อนไม่ได้'; });
+showStations().catch(() => { document.getElementById('weather').textContent = 'โหลดข้อมูลอากาศไม่ได้'; });
+showAir().catch(() => console.log('ยังไม่มีข้อมูล Air4Thai'));
 </script>
 </body>
 </html>
