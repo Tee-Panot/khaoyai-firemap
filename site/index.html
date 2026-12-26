@@ -33,12 +33,17 @@
   .bar { display: flex; align-items: center; gap: 4px; font-size: 12px; }
   .bar span:first-child { width: 30px; }
   .bar i { display: block; height: 9px; background: #ea580c; }
+  #passes { font-size: 13px; margin-top: 3px; }
+  #passes summary { cursor: pointer; }
+  #passes b { color: #fde047; font-variant-numeric: tabular-nums; }
+  #pass-list { max-height: 30vh; overflow-y: auto; }
 </style>
 </head>
 <body>
 <header>
   <h1>ไฟป่า อากาศ และฝุ่น · อุทยานแห่งชาติเขาใหญ่</h1>
   <div id="status">กำลังโหลดจุดความร้อน...</div>
+  <details id="passes"><summary id="pass-next">กำลังโหลดเวลาดาวเทียมผ่าน...</summary><div id="pass-list"></div></details>
   <div><button id="windy-button">เปิด/ปิด ชั้นอากาศ Windy</button> <span id="weather">กำลังโหลดค่าฝุ่น...</span></div>
   <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูฝุ่นและพยากรณ์ Windy)<span id="air-note"></span></div>
 </header>
@@ -347,6 +352,32 @@ document.querySelectorAll('input[name="history"]').forEach(input => {
 });
 document.getElementById('history-year').onchange = showHistory;
 
+// ---------- เวลาดาวเทียมผ่าน และนับถอยหลัง ----------
+let passes = [];
+const passDay = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
+const passClock = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const passText = p => `${p.satellite} ${passDay.format(new Date(p.time))} ${passClock.format(new Date(p.time))} น.${p.good ? '' : ' (เฉียงมาก อาจตรวจจับได้น้อย)'}`;
+
+function tickPasses() {
+  const upcoming = passes.filter(p => new Date(p.time) > Date.now());
+  const next = upcoming[0];
+  const title = document.getElementById('pass-next');
+  if (!next) { title.textContent = 'ยังไม่มีตารางดาวเทียมรอบถัดไป'; return; }
+  const left = Math.floor((new Date(next.time) - Date.now()) / 1000);
+  const two = n => String(n).padStart(2, '0');
+  title.innerHTML = `🛰 ดาวเทียมรอบถัดไป: ${safe(passText(next))} · อีก <b>${two(Math.floor(left / 3600))}:${two(Math.floor(left / 60) % 60)}:${two(left % 60)}</b>`;
+}
+
+async function showPasses() {
+  passes = (await readJson('passes.json')).passes;
+  const later = passes.filter(p => new Date(p.time) > Date.now()).slice(0, 8);
+  document.getElementById('pass-list').innerHTML = later.map(p => `<div>${safe(passText(p))}</div>`).join('') +
+    '<div><small>เวลาที่ดาวเทียมผ่าน จุดความร้อนมักขึ้นในระบบหลังจากนั้นราว 1–3 ชม.</small></div>';
+  tickPasses();
+  setInterval(tickPasses, 1000);
+}
+
+showPasses().catch(() => { document.getElementById('pass-next').textContent = 'โหลดเวลาดาวเทียมไม่ได้'; });
 showBoundary().catch(() => console.log('โหลดแนวเขตไม่ได้'));
 showHotspots().catch(() => { document.getElementById('status').textContent = 'โหลดข้อมูลจุดความร้อนไม่ได้'; });
 showStations().catch(() => { document.getElementById('weather').textContent = 'โหลดค่าฝุ่นไม่ได้'; });
