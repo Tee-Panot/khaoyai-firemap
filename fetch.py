@@ -4,15 +4,17 @@ import io
 import json
 import os
 import sys
-import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-BOX = "101.0,14.0,101.9,14.7"          # ตะวันตก, ใต้, ตะวันออก, เหนือ
+BOX = "101.0,14.0,102.0,14.7"          # ตะวันตก, ใต้, ตะวันออก, เหนือ
 DAYS = 2                               # ดึงย้อนหลังกี่วัน (นับตามวันที่ UTC)
 SOURCES = ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT"]
-BOUNDARY_FILE = "site/khaoyai.geojson"
+BOUNDARY_FILE = "site/khaoyai.geojson"   # แนวเขตทางการ
+BUFFER_FILE = "site/buffer500.geojson"   # แนวเขตขยายออกไป 500 ม.
 OUTPUT_FILE = "site/hotspots.json"
+AIR_FILE = "site/air.json"
+AIR_URL = "https://air4thai.pcd.go.th/services/getNewAQI_JSON.php"
 THAI_TIME = timezone(timedelta(hours=7))
 
 
@@ -22,24 +24,9 @@ def download(url):
         return response.read().decode("utf-8")
 
 
-def get_boundary():
-    """อ่านแนวเขตจากไฟล์ ถ้ายังไม่มีให้โหลดจาก OpenStreetMap ครั้งเดียว"""
-    if os.path.exists(BOUNDARY_FILE):
-        with open(BOUNDARY_FILE, encoding="utf-8") as f:
-            return json.load(f)
-
-    query = urllib.parse.urlencode(
-        {"q": "Khao Yai National Park", "format": "jsonv2", "polygon_geojson": 1}
-    )
-    results = json.loads(download("https://nominatim.openstreetmap.org/search?" + query))
-    for place in results:
-        shape = place.get("geojson", {})
-        # จุด (101.37, 14.44) อยู่กลางเขาใหญ่ ใช้เช็กว่าได้พื้นที่ถูกอัน
-        if shape.get("type") in ("Polygon", "MultiPolygon") and inside(101.37, 14.44, shape):
-            with open(BOUNDARY_FILE, "w", encoding="utf-8") as f:
-                json.dump(shape, f)
-            return shape
-    sys.exit("หาแนวเขตไม่เจอ ให้ใส่ไฟล์ " + BOUNDARY_FILE + " เอง")
+def read_shape(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def inside(lon, lat, shape):
@@ -62,7 +49,7 @@ def inside(lon, lat, shape):
     return result
 
 
-def get_hotspots(key, source, shape):
+def get_hotspots(key, source, park, buffer):
     url = f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{source}/{BOX}/{DAYS}"
     text = download(url)
     if not text.startswith("latitude") and not text.startswith("country_id"):
@@ -72,7 +59,11 @@ def get_hotspots(key, source, shape):
     for row in csv.DictReader(io.StringIO(text)):
         lat = float(row["latitude"])
         lon = float(row["longitude"])
-        if not inside(lon, lat, shape):
+        if inside(lon, lat, park):
+            zone = "park"        # ในเขตอุทยาน
+        elif inside(lon, lat, buffer):
+            zone = "buffer"      # นอกเขตแต่ห่างไม่เกิน 500 ม.
+        else:
             continue
         # เวลาใน FIRMS เป็น UTC เช่น acq_time = "642" หมายถึง 06:42
         utc = datetime.strptime(row["acq_date"] + row["acq_time"].zfill(4), "%Y-%m-%d%H%M")
@@ -81,6 +72,7 @@ def get_hotspots(key, source, shape):
             {
                 "lat": lat,
                 "lon": lon,
+                "zone": zone,
                 "time": thai.strftime("%Y-%m-%d %H:%M"),
                 "satellite": source.replace("VIIRS_", "").replace("_NRT", ""),
                 "confidence": row["confidence"],
@@ -90,17 +82,49 @@ def get_hotspots(key, source, shape):
     return points
 
 
+def save_air():
+    """ดึง PM2.5 จากสถานีตรวจวัดของ Air4Thai (กรมควบคุมมลพิษ) เฉพาะสถานีรอบเขาใหญ่"""
+    result = {"ok": True, "stations": []}
+    try:
+        for s in json.loads(download(AIR_URL))["stations"]:
+            lat = float(s["lat"])
+            lon = float(s["long"])
+            if not (13.7 <= lat <= 15.2 and 100.6 <= lon <= 102.4):
+                continue
+            last = s.get("AQILast", {})
+            pm25 = float(last.get("PM25", {}).get("value", -1))
+            if pm25 < 0:          # -1 แปลว่าไม่มีค่า
+                continue
+            result["stations"].append(
+                {
+                    "name": s["nameTH"],
+                    "lat": lat,
+                    "lon": lon,
+                    "pm25": pm25,
+                    "time": last.get("date", "") + " " + last.get("time", ""),
+                }
+            )
+    except Exception as error:
+        print("Air4Thai ดึงไม่สำเร็จ:", type(error).__name__)
+        result["ok"] = False
+    with open(AIR_FILE, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False)
+    print("Air4Thai", len(result["stations"]), "สถานี")
+
+
 def main():
     key = os.environ.get("FIRMS_MAP_KEY", "").strip()
     if not key:
         sys.exit("ยังไม่ได้ตั้ง FIRMS_MAP_KEY")
 
-    shape = get_boundary()
+    save_air()
+    park = read_shape(BOUNDARY_FILE)
+    buffer = read_shape(BUFFER_FILE)
     points = []
     failed = []
     for source in SOURCES:
         try:
-            points += get_hotspots(key, source, shape)
+            points += get_hotspots(key, source, park, buffer)
         except Exception as error:
             # พิมพ์แค่ชนิดของปัญหา เพื่อไม่ให้ URL ที่มี key หลุดลง log
             print(source, "ดึงไม่สำเร็จ:", type(error).__name__)
