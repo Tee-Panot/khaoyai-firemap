@@ -6,15 +6,16 @@
 <title>ไฟป่า อากาศ และฝุ่น อุทยานแห่งชาติเขาใหญ่</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-  body { margin: 0; font-family: system-ui, sans-serif; }
-  #screen { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
-  header { padding: 8px 14px; background: #14532d; color: white; }
-  header h1 { margin: 0; font-size: 18px; }
-  header div { font-size: 13px; margin-top: 3px; }
-  #map { flex: 1; min-height: 320px; }
-  #windy-box { border-top: 12px solid #e5e7eb; }
-  .windy-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 14px; background: #14532d; color: white; font-size: 15px; }
-  #windy { display: block; width: 100%; height: 85vh; height: 85dvh; border: 0; }
+  body { margin: 0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  #map { flex: 1; min-height: 0; }
+  /* ชั้นอากาศ Windy อยู่ใต้แผนที่ (กดทะลุได้) ส่วนแผนที่พื้นหลังจะถูกทำให้จางลง */
+  #windy-layer { position: absolute; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; }
+  #windy-layer iframe { position: absolute; border: 0; }
+  .windy-control { background: white; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 5px rgba(0,0,0,.4); font-size: 13px; }
+  .windy-control select, .windy-control input { display: block; margin-top: 3px; width: 130px; }
+  #forecast { position: fixed; left: 8px; right: 8px; bottom: 8px; height: 55%; max-width: 720px; z-index: 1000; background: white; border: 2px solid #14532d; box-shadow: 0 2px 12px rgba(0,0,0,.5); display: flex; flex-direction: column; }
+  #forecast[hidden] { display: none; }
+  #forecast iframe { flex: 1; border: 0; }
   button { cursor: pointer; }
   .station { width: 14px; height: 14px; background: #1d4ed8; border: 2px solid white; border-radius: 3px; box-shadow: 0 0 3px #000; }
   .pm { min-width: 26px; padding: 2px 4px; border: 2px solid white; border-radius: 12px; font-size: 12px; font-weight: bold; text-align: center; box-shadow: 0 0 3px #000; }
@@ -23,23 +24,18 @@
 </style>
 </head>
 <body>
-<div id="screen">
 <header>
   <h1>ไฟป่า อากาศ และฝุ่น · อุทยานแห่งชาติเขาใหญ่</h1>
   <div id="status">กำลังโหลดจุดความร้อน...</div>
-  <div><button id="windy-button">ดูแผนที่อากาศ Windy ↓</button> <span id="weather">กำลังโหลดค่าฝุ่น...</span></div>
+  <div><button id="windy-button">เปิด/ปิด ชั้นอากาศ Windy</button> <span id="weather">กำลังโหลดค่าฝุ่น...</span></div>
   <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูฝุ่นและพยากรณ์ Windy)<span id="air-note"></span></div>
 </header>
 <div id="map"></div>
-</div>
 
-<section id="windy-box" hidden>
-  <div class="windy-bar">
-    <b>พยากรณ์อากาศจาก Windy.com</b>
-    <span><button id="windy-back">↑ กลับไปแผนที่ไฟป่า</button> <button id="windy-close">ปิด Windy</button></span>
-  </div>
-  <iframe id="windy" title="พยากรณ์อากาศจาก Windy.com"></iframe>
-</section>
+<div id="forecast" hidden>
+  <button id="forecast-close">ปิดพยากรณ์ ✕</button>
+  <iframe title="พยากรณ์อากาศจาก Windy.com"></iframe>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -72,27 +68,95 @@ function safe(text) {
 }
 
 // ---------- อากาศจาก Windy.com ----------
-// Windy อยู่ในกล่องแยกใต้แผนที่ไฟป่า จะได้ไม่บังแผนที่
-const windy = document.getElementById('windy');
-const windyBox = document.getElementById('windy-box');
+// ซ้อนแผนที่อากาศของ Windy ไว้ใต้แผนที่ไฟป่า แล้วเลื่อนและซูมตามกัน
+const windyLayer = document.createElement('div');
+windyLayer.id = 'windy-layer';
+map.getContainer().prepend(windyLayer);
+
+const WINDY = 'https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h&level=surface&product=ecmwf&message=true';
+let overlay = '';          // ว่าง = ปิดอยู่
+let baseOpacity = 0.4;     // ความเข้มของแผนที่พื้นหลังตอนเปิด Windy
+let windyTimer;
+
+// จัดตำแหน่งภาพ Windy ให้ตรงกับแผนที่ ระหว่างที่ยังโหลดภาพใหม่ไม่เสร็จ
+function placeFrames() {
+  for (const frame of windyLayer.children) {
+    const point = map.latLngToContainerPoint([Number(frame.dataset.lat), Number(frame.dataset.lon)]);
+    frame.style.left = `${point.x - frame.offsetWidth / 2}px`;
+    frame.style.top = `${point.y - frame.offsetHeight / 2}px`;
+    frame.style.transform = `scale(${2 ** (map.getZoom() - Number(frame.dataset.zoom))})`;
+  }
+}
+
+function loadWindy() {
+  if (!overlay) return;
+  const zoom = Math.max(3, Math.min(11, Math.round(map.getZoom())));
+  const scale = 2 ** (map.getZoom() - zoom);
+  if (scale > 4) { windyLayer.innerHTML = ''; return; }   // ซูมใกล้เกินที่ Windy แสดงได้
+  const center = map.getCenter();
+  const frame = document.createElement('iframe');
+  frame.title = 'ชั้นอากาศจาก Windy.com';
+  frame.tabIndex = -1;
+  Object.assign(frame.dataset, { lat: center.lat, lon: center.lng, zoom });
+  frame.style.width = `${map.getSize().x / scale}px`;
+  frame.style.height = `${map.getSize().y / scale}px`;
+  frame.style.opacity = 0;
+  frame.onload = () => setTimeout(() => {
+    frame.style.opacity = 1;
+    while (frame.previousSibling) frame.previousSibling.remove();   // ลบภาพเก่า
+  }, 800);
+  frame.src = `${WINDY}&overlay=${overlay}&zoom=${zoom}&lat=${center.lat.toFixed(4)}&lon=${center.lng.toFixed(4)}`;
+  windyLayer.append(frame);
+  placeFrames();
+}
+
+map.on('move zoomend', placeFrames);
+map.on('moveend resize', () => {
+  clearTimeout(windyTimer);
+  windyTimer = setTimeout(loadWindy, 500);
+});
+
+function showOverlay(name) {
+  overlay = name;
+  windyLayer.innerHTML = '';
+  [topo, satellite, osm].forEach(layer => layer.setOpacity(name ? baseOpacity : 1));
+  document.getElementById('windy-select').value = name;
+  loadWindy();
+}
+
+const windyControl = L.control({ position: 'bottomleft' });
+windyControl.onAdd = () => {
+  const box = L.DomUtil.create('div', 'windy-control');
+  box.innerHTML = `<b>ชั้นอากาศ Windy</b>
+    <select id="windy-select">
+      <option value="">ปิด</option><option value="wind">ลม</option><option value="gust">ลมกระโชก</option>
+      <option value="rh">ความชื้น</option><option value="temp">อุณหภูมิ</option><option value="rain">ฝน</option>
+    </select>
+    <label>แผนที่พื้นหลัง<input id="windy-opacity" type="range" min="10" max="90" value="40"></label>`;
+  L.DomEvent.disableClickPropagation(box);
+  L.DomEvent.disableScrollPropagation(box);
+  return box;
+};
+windyControl.addTo(map);
+document.getElementById('windy-select').onchange = event => showOverlay(event.target.value);
+document.getElementById('windy-opacity').oninput = event => {
+  baseOpacity = event.target.value / 100;
+  if (overlay) [topo, satellite, osm].forEach(layer => layer.setOpacity(baseOpacity));
+};
+document.getElementById('windy-button').onclick = () => showOverlay(overlay ? '' : 'wind');
+
+// พยากรณ์รายชั่วโมงของจุดเดียว ลอยทับแผนที่ด้านล่าง
+const forecast = document.getElementById('forecast');
 
 function openWindy(lat, lon) {
-  windy.src = 'https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h'
-    + `&zoom=9&overlay=wind&product=ecmwf&level=surface&lat=${lat}&lon=${lon}&detailLat=${lat}&detailLon=${lon}&detail=true&marker=true&message=true`;
-  windyBox.hidden = false;
-  windyBox.scrollIntoView({ behavior: 'smooth' });
+  forecast.querySelector('iframe').src = `${WINDY}&overlay=wind&zoom=10&lat=${lat}&lon=${lon}&detailLat=${lat}&detailLon=${lon}&detail=true&marker=true`;
+  forecast.hidden = false;
+  map.closePopup();
 }
 
-function backToMap() {
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-document.getElementById('windy-button').onclick = () => openWindy(14.35, 101.5);
-document.getElementById('windy-back').onclick = backToMap;
-document.getElementById('windy-close').onclick = () => {
-  windyBox.hidden = true;
-  windy.removeAttribute('src');
-  backToMap();
+document.getElementById('forecast-close').onclick = () => {
+  forecast.hidden = true;
+  forecast.querySelector('iframe').removeAttribute('src');
 };
 
 // ---------- แนวเขต ----------
