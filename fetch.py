@@ -87,28 +87,43 @@ def get_hotspots(key, source, park, buffer):
     return points
 
 
+def openssl_x509(pem, *options):
+    command = ["openssl", "x509", "-noout", *options]
+    return subprocess.run(command, input=pem, capture_output=True, text=True, check=True).stdout
+
+
+def is_self_signed(pem):
+    """ใบรับรองต้นทาง (root) คือใบที่เซ็นให้ตัวเอง"""
+    names = openssl_x509(pem, "-subject", "-issuer", "-nameopt", "RFC2253").splitlines()
+    return names[0].split("=", 1)[1] == names[1].split("=", 1)[1]
+
+
 def context_with_missing_certificate(host):
     """เว็บ Air4Thai ส่งใบรับรองมาไม่ครบ (ขาดใบกลาง) เบราว์เซอร์จะไปโหลดเองได้ แต่ Python ไม่ทำ
 
-    ฟังก์ชันนี้โหลดใบกลางตามที่อยู่ซึ่งเขียนไว้ในใบรับรองของเว็บ
-    การตรวจความปลอดภัยยังเปิดอยู่ครบ: สายใบรับรองต้องจบที่ผู้ออกที่เครื่องเชื่อถืออยู่แล้ว
+    ฟังก์ชันนี้โหลดใบกลางทีละชั้น ตามที่อยู่ซึ่งเขียนไว้ในใบรับรองใบก่อนหน้า
+    การตรวจความปลอดภัยยังเปิดอยู่ครบ: สายใบรับรองต้องจบที่ต้นทางที่เครื่องเชื่อถืออยู่แล้ว
+    ห้ามรับใบต้นทาง (root) ที่ดาวน์โหลดมา ไม่อย่างนั้นใครก็ปลอมเป็นเว็บนี้ได้
     """
-    leaf = ssl.get_server_certificate((host, 443), timeout=30)   # อ่านแค่ใบรับรอง ยังไม่รับข้อมูล
-    details = subprocess.run(
-        ["openssl", "x509", "-noout", "-text"], input=leaf, capture_output=True, text=True, check=True
-    ).stdout
-    link = re.search(r"CA Issuers - URI:(http\S+)", details).group(1)
-    with urllib.request.urlopen(link, timeout=30) as response:
-        data = response.read()
-    if data.startswith(b"-----BEGIN"):
-        middle = data.decode("ascii")
-    else:
-        middle = ssl.DER_cert_to_PEM_cert(data)
-
     context = ssl.create_default_context()
     # ห้ามเชื่อใบกลางเดี่ยว ๆ ต้องต่อไปถึงต้นทางที่เชื่อถือได้เท่านั้น
     context.verify_flags &= ~getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
-    context.load_verify_locations(cadata=middle)
+
+    certificate = ssl.get_server_certificate((host, 443), timeout=30)   # อ่านแค่ใบรับรอง ยังไม่รับข้อมูล
+    for _ in range(4):
+        found = re.search(r"CA Issuers - URI:(http\S+)", openssl_x509(certificate, "-text"))
+        if not found:
+            break
+        with urllib.request.urlopen(found.group(1), timeout=30) as response:
+            data = response.read()
+        if data.startswith(b"-----BEGIN"):
+            certificate = data.decode("ascii")
+        else:
+            certificate = ssl.DER_cert_to_PEM_cert(data)
+        if is_self_signed(certificate):
+            break
+        print("โหลดใบกลาง:", openssl_x509(certificate, "-subject", "-issuer", "-nameopt", "RFC2253").strip())
+        context.load_verify_locations(cadata=certificate)
     return context
 
 
