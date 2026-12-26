@@ -10,7 +10,11 @@
   header { padding: 8px 14px; background: #14532d; color: white; }
   header h1 { margin: 0; font-size: 18px; }
   header div { font-size: 13px; margin-top: 3px; }
+  #main { flex: 1; display: flex; min-height: 0; }
   #map { flex: 1; }
+  #windy { width: 45%; border: 0; border-left: 3px solid #14532d; }
+  button { cursor: pointer; }
+  @media (max-width: 700px) { #main { flex-direction: column; } #windy { width: 100%; height: 55%; } }
   .station { width: 14px; height: 14px; background: #1d4ed8; border: 2px solid white; border-radius: 3px; box-shadow: 0 0 3px #000; }
   .pm { min-width: 26px; padding: 2px 4px; border: 2px solid white; border-radius: 12px; font-size: 12px; font-weight: bold; text-align: center; box-shadow: 0 0 3px #000; }
   table { border-collapse: collapse; }
@@ -21,10 +25,13 @@
 <header>
   <h1>ไฟป่า อากาศ และฝุ่น · อุทยานแห่งชาติเขาใหญ่</h1>
   <div id="status">กำลังโหลดจุดความร้อน...</div>
-  <div id="weather">กำลังโหลดอากาศและฝุ่น...</div>
-  <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูอากาศ)<span id="air-note"></span></div>
+  <div><button id="windy-button">เปิด/ปิด แผนที่อากาศ Windy</button> <span id="weather">กำลังโหลดค่าฝุ่น...</span></div>
+  <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูฝุ่นและพยากรณ์ Windy)<span id="air-note"></span></div>
 </header>
-<div id="map"></div>
+<div id="main">
+  <div id="map"></div>
+  <iframe id="windy" title="พยากรณ์อากาศจาก Windy.com" hidden></iframe>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -35,7 +42,7 @@ const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const topo = L.tileLayer(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: '&copy; Esri' }).addTo(map);
 const satellite = L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: '&copy; Esri' });
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap' });
-map.attributionControl.addAttribution('NASA FIRMS · Open-Meteo · CAMS · Air4Thai');
+map.attributionControl.addAttribution('NASA FIRMS · Windy.com · CAMS (Open-Meteo) · Air4Thai');
 
 const stationLayer = L.layerGroup().addTo(map);
 const hotspotLayer = L.layerGroup().addTo(map);
@@ -56,10 +63,24 @@ function safe(text) {
   return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function windName(degree) {
-  const names = ['เหนือ', 'ตะวันออกเฉียงเหนือ', 'ตะวันออก', 'ตะวันออกเฉียงใต้', 'ใต้', 'ตะวันตกเฉียงใต้', 'ตะวันตก', 'ตะวันตกเฉียงเหนือ'];
-  return names[Math.round(degree / 45) % 8];
+// ---------- อากาศจาก Windy.com ----------
+const windy = document.getElementById('windy');
+
+function openWindy(lat, lon) {
+  windy.src = 'https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h'
+    + `&zoom=9&overlay=wind&product=ecmwf&level=surface&lat=${lat}&lon=${lon}&detailLat=${lat}&detailLon=${lon}&detail=true&marker=true&message=true`;
+  windy.hidden = false;
+  map.invalidateSize();
 }
+
+document.getElementById('windy-button').onclick = () => {
+  if (windy.hidden) {
+    openWindy(14.35, 101.5);
+  } else {
+    windy.hidden = true;
+    map.invalidateSize();
+  }
+};
 
 // ---------- แนวเขต ----------
 async function showBoundary() {
@@ -85,44 +106,29 @@ async function showHotspots() {
   document.getElementById('status').textContent = text;
 }
 
-// ---------- หน่วยพิทักษ์ฯ + อากาศและฝุ่นจาก Open-Meteo ----------
+// ---------- หน่วยพิทักษ์ฯ: ฝุ่นจากโมเดล CAMS และปุ่มดูอากาศจาก Windy ----------
+function stationPopup(station, pm) {
+  const [lon, lat] = station.geometry.coordinates;
+  return `<b>${safe(station.properties.full)}</b><br>PM2.5 (โมเดล CAMS): ${pm ?? '-'} µg/m³<br>
+    <button onclick="openWindy(${lat}, ${lon})">ดูพยากรณ์ Windy ที่หน่วยนี้</button>`;
+}
+
 async function showStations() {
   const data = await readJson('stations.geojson');
   const markers = data.features.map(f => {
     const [lon, lat] = f.geometry.coordinates;
     const icon = L.divIcon({ className: '', html: '<div class="station"></div>', iconSize: [18, 18] });
-    return L.marker([lat, lon], { icon }).bindTooltip(safe(f.properties.name)).bindPopup(`<b>${safe(f.properties.full)}</b>`).addTo(stationLayer);
+    return L.marker([lat, lon], { icon }).bindTooltip(safe(f.properties.name)).bindPopup(stationPopup(f)).addTo(stationLayer);
   });
 
   const lats = data.features.map(f => f.geometry.coordinates[1]).join(',');
   const lons = data.features.map(f => f.geometry.coordinates[0]).join(',');
-  const where = `latitude=${lats}&longitude=${lons}&timezone=Asia%2FBangkok`;
-  const [weather, air] = await Promise.all([
-    readJson(`https://api.open-meteo.com/v1/forecast?${where}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,precipitation`),
-    readJson(`https://air-quality-api.open-meteo.com/v1/air-quality?${where}&current=pm2_5`)
-  ]);
+  const air = await readJson(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lats}&longitude=${lons}&timezone=Asia%2FBangkok&current=pm2_5`);
 
-  data.features.forEach((f, i) => {
-    const w = weather[i].current;
-    const pm = air[i].current.pm2_5;
-    markers[i].setPopupContent(`<b>${safe(f.properties.full)}</b>
-      <table>
-        <tr><td>อุณหภูมิ</td><td>${w.temperature_2m} °C</td></tr>
-        <tr><td>ความชื้น</td><td>${w.relative_humidity_2m} %</td></tr>
-        <tr><td>ลม</td><td>${w.wind_speed_10m} กม./ชม. จากทิศ${windName(w.wind_direction_10m)}</td></tr>
-        <tr><td>ฝนตอนนี้</td><td>${w.precipitation} มม.</td></tr>
-        <tr><td>PM2.5 (โมเดล CAMS)</td><td>${pm ?? '-'} µg/m³</td></tr>
-      </table>
-      <small>ค่าพยากรณ์จาก Open-Meteo เวลา ${w.time.replace('T', ' ')} น. ไม่ใช่เครื่องวัดที่หน่วย</small>`);
-  });
-
-  const temps = weather.map(x => x.current.temperature_2m);
-  const humid = weather.map(x => x.current.relative_humidity_2m);
-  const winds = weather.map(x => x.current.wind_speed_10m);
+  data.features.forEach((f, i) => markers[i].setPopupContent(stationPopup(f, air[i].current.pm2_5)));
   const dust = air.map(x => x.current.pm2_5).filter(x => x != null);
-  document.getElementById('weather').textContent =
-    `ตอนนี้บริเวณหน่วย: ${Math.min(...temps)}–${Math.max(...temps)} °C · ความชื้นต่ำสุด ${Math.min(...humid)} % · ลมแรงสุด ${Math.max(...winds)} กม./ชม.` +
-    (dust.length ? ` · PM2.5 ${Math.min(...dust)}–${Math.max(...dust)} µg/m³ (โมเดล)` : '');
+  document.getElementById('weather').textContent = dust.length
+    ? `PM2.5 บริเวณหน่วย ${Math.min(...dust)}–${Math.max(...dust)} µg/m³ (โมเดล CAMS)` : '';
 }
 
 // ---------- PM2.5 จากสถานีตรวจวัดจริง ----------
@@ -149,7 +155,7 @@ async function showAir() {
 
 showBoundary().catch(() => console.log('โหลดแนวเขตไม่ได้'));
 showHotspots().catch(() => { document.getElementById('status').textContent = 'โหลดข้อมูลจุดความร้อนไม่ได้'; });
-showStations().catch(() => { document.getElementById('weather').textContent = 'โหลดข้อมูลอากาศไม่ได้'; });
+showStations().catch(() => { document.getElementById('weather').textContent = 'โหลดค่าฝุ่นไม่ได้'; });
 showAir().catch(() => console.log('ยังไม่มีข้อมูล Air4Thai'));
 </script>
 </body>
