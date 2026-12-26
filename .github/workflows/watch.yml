@@ -1,0 +1,33 @@
+name: satellite-watch
+
+on:
+  schedule:
+    - cron: "17 16 * * *"     # 23:17 น. ไทย คลุมรอบดาวเทียมกลางคืน
+    - cron: "17 4 * * *"      # 11:17 น. ไทย คลุมรอบกลางวัน
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: watch
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Extra checks after satellite passes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pip install -q sgp4
+          python watch.py
