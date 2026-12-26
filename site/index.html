@@ -22,7 +22,7 @@
   <h1>ไฟป่า อากาศ และฝุ่น · อุทยานแห่งชาติเขาใหญ่</h1>
   <div id="status">กำลังโหลดจุดความร้อน...</div>
   <div id="weather">กำลังโหลดอากาศและฝุ่น...</div>
-  <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูอากาศ) · วงกลมตัวเลข = PM2.5 จากสถานี Air4Thai</div>
+  <div>เส้นเขียว = แนวเขต · เส้นประส้ม = แนวกันชน 500 ม. · สี่เหลี่ยมน้ำเงิน = หน่วยพิทักษ์ฯ/ฐาน (กดดูอากาศ)<span id="air-note"></span></div>
 </header>
 <div id="map"></div>
 
@@ -136,6 +136,9 @@ function dustColor(pm) {   // เกณฑ์สีตามดัชนีค�
 
 async function showAir() {
   const data = await readJson('air.json');
+  if (data.stations.length) {
+    document.getElementById('air-note').textContent = ' · วงกลมตัวเลข = PM2.5 จากสถานี Air4Thai';
+  }
   for (const s of data.stations) {
     const icon = L.divIcon({ className: '', html: `<div class="pm" style="background:${dustColor(s.pm25)}">${Math.round(s.pm25)}</div>`, iconSize: [34, 22] });
     L.marker([s.lat, s.lon], { icon })
