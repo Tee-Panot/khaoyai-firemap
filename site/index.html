@@ -24,6 +24,15 @@
   .pm { min-width: 26px; padding: 2px 4px; border: 2px solid white; border-radius: 12px; font-size: 12px; font-weight: bold; text-align: center; box-shadow: 0 0 3px #000; }
   table { border-collapse: collapse; }
   td { padding: 1px 6px 1px 0; }
+  .history-control { background: white; border-radius: 6px; box-shadow: 0 1px 5px rgba(0,0,0,.4); font-size: 13px; width: 230px; max-width: 70vw; }
+  .history-control > button { width: 100%; border: 0; background: none; padding: 7px 8px; font: inherit; font-weight: bold; text-align: left; }
+  .history-body { padding: 0 8px 8px; max-height: 45vh; overflow-y: auto; }
+  .history-body[hidden] { display: none; }
+  .history-body label { display: block; margin: 2px 0; }
+  .history-body select { width: 100%; margin: 4px 0; }
+  .bar { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+  .bar span:first-child { width: 30px; }
+  .bar i { display: block; height: 9px; background: #ea580c; }
 </style>
 </head>
 <body>
@@ -232,6 +241,111 @@ async function showAir() {
       .addTo(airLayer);
   }
 }
+
+// ---------- สถิติย้อนหลัง: เปิดได้ทีละชั้น (ดาวเทียม หรือ การเข้าดับไฟ) ----------
+const YEAR_COLORS = ['#e11d48', '#2563eb', '#f97316', '#7e22ce', '#0d9488', '#db2777', '#854d0e', '#111827', '#4d7c0f', '#0891b2'];
+const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const yearColor = fy => YEAR_COLORS[(fy - 2561) % YEAR_COLORS.length];
+const historyLayer = L.layerGroup().addTo(map);   // มีชั้นเดียว จึงไม่มีทางขึ้นสองแบบพร้อมกัน
+const historyCache = {};
+let historyKind = '';
+
+async function loadHistory(kind) {
+  if (!historyCache[kind]) {
+    const data = await readJson(`history/${kind}.json`);
+    if (kind === 'hotspots') {
+      data.points = data.points.map(([fy, time, lat, lon, zone, confidence]) => ({ fy, date: time, lat, lon, zone, confidence }));
+    }
+    historyCache[kind] = data;
+  }
+  return historyCache[kind];
+}
+
+function historyPopup(kind, p) {
+  const place = p.zone === 'p' ? 'ในเขตอุทยาน' : 'แนวกันชน 500 ม.';
+  if (kind === 'hotspots') {
+    const level = { l: 'ต่ำ', n: 'ปกติ', h: 'สูง' }[p.confidence] || safe(p.confidence);
+    return `<b>จุดความร้อน ปีงบ ${p.fy}</b><br>${p.date} น.<br>${place}<br>ความเชื่อมั่น ${level}`;
+  }
+  return `<b>เข้าดับไฟ ปีงบ ${p.fy}</b><br>${p.date}<br>${place}<br>เสียหาย ${p.rai.toLocaleString()} ไร่<br>สาเหตุ: ${safe(p.cause)}${p.hotspot ? '<br>ได้รับแจ้งจาก Hotspot' : ''}`;
+}
+
+async function showHistory() {
+  const kind = historyKind;
+  const select = document.getElementById('history-year');
+  const summary = document.getElementById('history-summary');
+  historyLayer.clearLayers();
+  select.hidden = !kind;
+  summary.innerHTML = '';
+  if (!kind) return;
+
+  summary.textContent = 'กำลังโหลด...';
+  let data;
+  try {
+    data = await loadHistory(kind);
+  } catch {
+    if (kind === historyKind) summary.textContent = 'ยังไม่มีข้อมูลชุดนี้ ลองใหม่ภายหลัง';
+    return;
+  }
+  if (kind !== historyKind) return;          // ผู้ใช้เปลี่ยนชั้นระหว่างรอโหลด
+
+  const first = kind === 'hotspots' ? data.first_year : 2564;
+  const last = kind === 'hotspots' ? data.last_year : 2568;
+  const years = [];
+  for (let y = last; y >= first; y--) years.push(y);
+  const chosen = select.dataset.kind === kind ? select.value : 'all';
+  select.innerHTML = `<option value="all">ทุกปีงบ ${first}–${last}</option>` +
+    years.map(y => `<option value="${y}">ปีงบ ${y} (${data.points.filter(p => p.fy === y).length})</option>`).join('');
+  select.value = chosen;
+  select.dataset.kind = kind;
+
+  const points = data.points.filter(p => chosen === 'all' || p.fy === Number(chosen));
+  historyLayer.clearLayers();
+  for (const p of points) {
+    L.circleMarker([p.lat, p.lon], { radius: kind === 'hotspots' ? 4 : 6, color: 'white', weight: 1, fillColor: yearColor(p.fy), fillOpacity: 0.9 })
+      .bindPopup(historyPopup(kind, p)).addTo(historyLayer);
+  }
+
+  const months = Array(12).fill(0);
+  for (const p of points) months[Number(p.date.slice(5, 7)) - 1]++;
+  const top = Math.max(1, ...months);
+  const fiscalOrder = [9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+  let html = `<b>${points.length.toLocaleString()} ${kind === 'hotspots' ? 'จุด' : 'ครั้ง'}</b>`;
+  if (kind === 'fireops') html += ` · ${points.reduce((sum, p) => sum + p.rai, 0).toLocaleString()} ไร่`;
+  html += fiscalOrder.map(m => `<div class="bar"><span>${MONTHS[m]}</span><i style="width:${110 * months[m] / top}px"></i>${months[m] || ''}</div>`).join('');
+  if (chosen === 'all') {
+    html += '<div>' + years.map(y => `<span style="color:${yearColor(y)}">●</span>${y}`).join(' ') + '</div>';
+  }
+  html += kind === 'hotspots'
+    ? `<small>NASA FIRMS · VIIRS Suomi NPP · นับทุกจุดที่ดาวเทียมพบ ไม่ใช่จำนวนครั้งไฟไหม้ · ข้อมูลถึง ${safe(data.updated)}</small>`
+    : '<small>กรมอุทยานฯ (DNP Data Catalog) · เฉพาะรายการที่มีพิกัดใช้ได้</small>';
+  summary.innerHTML = html;
+}
+
+const historyControl = L.control({ position: 'topleft' });
+historyControl.onAdd = () => {
+  const box = L.DomUtil.create('div', 'history-control');
+  box.innerHTML = `<button type="button" id="history-toggle">📊 สถิติย้อนหลัง ▾</button>
+    <div class="history-body" id="history-body" hidden>
+      <label><input type="radio" name="history" value="" checked> ปิด</label>
+      <label><input type="radio" name="history" value="hotspots"> จุดความร้อน (ดาวเทียม)</label>
+      <label><input type="radio" name="history" value="fireops"> การออกไปดับไฟ</label>
+      <select id="history-year" aria-label="ปีงบประมาณ" hidden></select>
+      <div id="history-summary"></div>
+    </div>`;
+  L.DomEvent.disableClickPropagation(box);
+  L.DomEvent.disableScrollPropagation(box);
+  return box;
+};
+historyControl.addTo(map);
+document.getElementById('history-toggle').onclick = () => {
+  const body = document.getElementById('history-body');
+  body.hidden = !body.hidden;              // ย่อแผงได้ โดยจุดบนแผนที่ยังอยู่
+};
+document.querySelectorAll('input[name="history"]').forEach(input => {
+  input.onchange = () => { historyKind = input.value; showHistory(); };
+});
+document.getElementById('history-year').onchange = showHistory;
 
 showBoundary().catch(() => console.log('โหลดแนวเขตไม่ได้'));
 showHotspots().catch(() => { document.getElementById('status').textContent = 'โหลดข้อมูลจุดความร้อนไม่ได้'; });
