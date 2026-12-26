@@ -41,6 +41,16 @@ def point_id(p):
     return f'{p["time"]}|{p["satellite"]}|{p["lat"]:.5f}|{p["lon"]:.5f}'
 
 
+def already_sent(p, sent):
+    """จุดเดียวกันจากสองแหล่งอาจมีพิกัดต่างกันเล็กน้อย จึงเทียบเวลา ดาวเทียม และระยะไม่เกิน 500 ม."""
+    for item in sent:
+        time, satellite, lat, lon = item.split("|")
+        if (time == p["time"] and satellite == p["satellite"]
+                and distance_km(p["lat"], p["lon"], float(lat), float(lon)) <= 0.5):
+            return True
+    return False
+
+
 def make_message(points, stations):
     lines = [f"🔥 พบจุดความร้อนใหม่ {len(points)} จุด อุทยานแห่งชาติเขาใหญ่"]
     for number, p in enumerate(points[:MAX_POINTS], 1):
@@ -108,7 +118,7 @@ def main():
 
     for name, send in channels.items():
         sent = [i for i in state.get(name, []) if i >= oldest]     # ลบรายการเก่า
-        new_points = [p for p in points if point_id(p) not in sent]
+        new_points = [p for p in points if not already_sent(p, sent)]
         try:
             if test:
                 send("✅ ทดสอบระบบแจ้งเตือนไฟป่าเขาใหญ่ (ไม่ใช่เหตุจริง)\n" + SITE_URL)

@@ -1,4 +1,8 @@
-"""ดึงจุดความร้อนจาก NASA FIRMS แล้วเก็บเฉพาะจุดที่อยู่ในเขตอุทยานเขาใหญ่"""
+"""ดึงจุดความร้อนในเขตอุทยานเขาใหญ่และแนวกันชน
+
+แหล่งหลัก: Land Fire Alerts Thailand (WFSRU/ThaiREN)
+แหล่งสำรอง: NASA FIRMS ใช้เมื่อ API ไทยล่มหรือข้อมูลค้าง
+"""
 import csv
 import io
 import json
@@ -8,11 +12,14 @@ import ssl
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
 BOX = "101.0,14.0,102.0,14.7"          # ตะวันตก, ใต้, ตะวันออก, เหนือ
-DAYS = 2                               # ดึงย้อนหลังกี่วัน (นับตามวันที่ UTC)
+DAYS = 2                               # ดึงย้อนหลังกี่วัน
+THAI_API = "https://wildlandfire.thairen.net.th/landfirealertsmap_thailand/api/alerts"
+STALE_HOURS = 18                       # ทั้งประเทศไม่มีจุดใหม่นานเกินนี้ ถือว่าข้อมูลค้าง
 SOURCES = ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT"]
 BOUNDARY_FILE = "site/khaoyai.geojson"   # แนวเขตทางการ
 BUFFER_FILE = "site/buffer500.geojson"   # แนวเขตขยายออกไป 500 ม.
@@ -54,6 +61,59 @@ def inside(lon, lat, shape):
     return result
 
 
+def download_secure(url):
+    """เหมือน download แต่ถ้าเว็บส่งใบรับรองมาไม่ครบ จะโหลดใบกลางมาเติมให้"""
+    try:
+        return download(url)
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, ssl.SSLCertVerificationError):
+            raise
+    return download(url, context_with_missing_certificate(urllib.parse.urlparse(url).hostname))
+
+
+def zone_of(lon, lat, park, buffer):
+    if inside(lon, lat, park):
+        return "park"        # ในเขตอุทยาน
+    if inside(lon, lat, buffer):
+        return "buffer"      # นอกเขตแต่ห่างไม่เกิน 500 ม.
+    return None
+
+
+def get_thai_hotspots(park, buffer, now):
+    """คืนค่า (จุดในพื้นที่, ข้อมูลค้างไหม) เวลาใน API ไทยเป็นเวลาไทยอยู่แล้ว"""
+    query = urllib.parse.urlencode({
+        "start_date": (now - timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%S"),
+        "end_date": now.strftime("%Y-%m-%dT%H:%M:%S"),
+        "reserved_only": 0,
+        "protected_only": 0,
+    })
+    features = json.loads(download_secure(THAI_API + "?" + query))["features"]
+    if not features:          # ทั้งประเทศไม่มีเลย 2 วัน ให้ตรวจกับแหล่งสำรอง
+        return [], True
+
+    points = []
+    newest = None
+    for feature in features:
+        lon, lat = feature["geometry"]["coordinates"][:2]
+        p = feature["properties"]
+        seen = datetime.strptime(p["full_date"][:16], "%Y-%m-%d %H:%M").replace(tzinfo=THAI_TIME)
+        if newest is None or seen > newest:
+            newest = seen
+        zone = zone_of(lon, lat, park, buffer)
+        if zone:
+            satellite = str(p["satellite_name"]).upper().replace("-", "")
+            points.append({
+                "lat": lat,
+                "lon": lon,
+                "zone": zone,
+                "time": seen.strftime("%Y-%m-%d %H:%M"),
+                "satellite": "SNPP" if "NPP" in satellite else satellite,
+                "confidence": str(p.get("confidence") or "-"),
+                "frp": None,      # API ไทยไม่มีค่าความแรงของไฟ
+            })
+    return points, now - newest > timedelta(hours=STALE_HOURS)
+
+
 def get_hotspots(key, source, park, buffer):
     url = f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{source}/{BOX}/{DAYS}"
     text = download(url)
@@ -64,11 +124,8 @@ def get_hotspots(key, source, park, buffer):
     for row in csv.DictReader(io.StringIO(text)):
         lat = float(row["latitude"])
         lon = float(row["longitude"])
-        if inside(lon, lat, park):
-            zone = "park"        # ในเขตอุทยาน
-        elif inside(lon, lat, buffer):
-            zone = "buffer"      # นอกเขตแต่ห่างไม่เกิน 500 ม.
-        else:
+        zone = zone_of(lon, lat, park, buffer)
+        if not zone:
             continue
         # เวลาใน FIRMS เป็น UTC เช่น acq_time = "642" หมายถึง 06:42
         utc = datetime.strptime(row["acq_date"] + row["acq_time"].zfill(4), "%Y-%m-%d%H%M")
@@ -80,7 +137,7 @@ def get_hotspots(key, source, park, buffer):
                 "zone": zone,
                 "time": thai.strftime("%Y-%m-%d %H:%M"),
                 "satellite": source.replace("VIIRS_", "").replace("_NRT", ""),
-                "confidence": row["confidence"],
+                "confidence": {"l": "low", "n": "nominal", "h": "high"}.get(row["confidence"], row["confidence"]),
                 "frp": float(row["frp"] or 0),
             }
         )
@@ -166,14 +223,12 @@ def save_air():
     print("Air4Thai", len(result["stations"]), "สถานี")
 
 
-def main():
+def get_firms_all(park, buffer):
+    """คืนค่า (จุด, ดาวเทียมที่ดึงไม่ได้) หรือ None ถ้าดึงไม่ได้เลย"""
     key = os.environ.get("FIRMS_MAP_KEY", "").strip()
     if not key:
-        sys.exit("ยังไม่ได้ตั้ง FIRMS_MAP_KEY")
-
-    save_air()
-    park = read_shape(BOUNDARY_FILE)
-    buffer = read_shape(BUFFER_FILE)
+        print("ยังไม่ได้ตั้ง FIRMS_MAP_KEY จึงใช้แหล่งสำรองไม่ได้")
+        return None
     points = []
     failed = []
     for source in SOURCES:
@@ -183,20 +238,48 @@ def main():
             # พิมพ์แค่ชนิดของปัญหา เพื่อไม่ให้ URL ที่มี key หลุดลง log
             print(source, "ดึงไม่สำเร็จ:", type(error).__name__)
             failed.append(source)
-
     if len(failed) == len(SOURCES):
-        sys.exit("ดึงไม่ได้เลยสักดาวเทียม")
+        return None
+    return points, failed
+
+
+def choose_hotspots(park, buffer, now):
+    """ใช้ API ไทยก่อน ถ้าล่มหรือข้อมูลค้างจึงใช้ FIRMS"""
+    thai = None
+    try:
+        thai, stale = get_thai_hotspots(park, buffer, now)
+        if not stale:
+            return thai, "thai", []
+        print("API ไทยข้อมูลค้าง ลองใช้ FIRMS")
+    except Exception as error:
+        print("API ไทยดึงไม่สำเร็จ:", getattr(error, "reason", type(error).__name__))
+
+    firms = get_firms_all(park, buffer)
+    if firms:
+        return firms[0], "firms", firms[1]
+    if thai is not None:
+        return thai, "thai", ["ข้อมูลอาจไม่เป็นปัจจุบัน"]
+    sys.exit("ดึงจุดความร้อนไม่ได้ทั้งสองแหล่ง")
+
+
+def main():
+    save_air()
+    park = read_shape(BOUNDARY_FILE)
+    buffer = read_shape(BUFFER_FILE)
+    now = datetime.now(THAI_TIME)
+    points, source, failed = choose_hotspots(park, buffer, now)
 
     points.sort(key=lambda p: p["time"], reverse=True)
     result = {
-        "updated": datetime.now(THAI_TIME).strftime("%Y-%m-%d %H:%M"),
+        "updated": now.strftime("%Y-%m-%d %H:%M"),
         "days": DAYS,
+        "source": source,
         "failed": failed,
         "points": points,
     }
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)
-    print("บันทึกแล้ว", len(points), "จุด")
+    print("แหล่งข้อมูล:", source, "· บันทึกแล้ว", len(points), "จุด")
 
 
 if __name__ == "__main__":
