@@ -3,7 +3,11 @@ import csv
 import io
 import json
 import os
+import re
+import ssl
+import subprocess
 import sys
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -14,16 +18,14 @@ BOUNDARY_FILE = "site/khaoyai.geojson"   # แนวเขตทางการ
 BUFFER_FILE = "site/buffer500.geojson"   # แนวเขตขยายออกไป 500 ม.
 OUTPUT_FILE = "site/hotspots.json"
 AIR_FILE = "site/air.json"
-AIR_URLS = [
-    "https://air4thai.pcd.go.th/services/getNewAQI_JSON.php",
-    "http://air4thai.pcd.go.th/services/getNewAQI_JSON.php",   # สำรอง (ข้อมูลสาธารณะ ไม่มี key)
-]
+AIR_HOST = "air4thai.pcd.go.th"
+AIR_URL = f"https://{AIR_HOST}/services/getNewAQI_JSON.php"
 THAI_TIME = timezone(timedelta(hours=7))
 
 
-def download(url):
+def download(url, context=None):
     request = urllib.request.Request(url, headers={"User-Agent": "khaoyai-firemap/1.0"})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.urlopen(request, timeout=60, context=context) as response:
         return response.read().decode("utf-8")
 
 
@@ -85,14 +87,38 @@ def get_hotspots(key, source, park, buffer):
     return points
 
 
+def context_with_missing_certificate(host):
+    """เว็บ Air4Thai ส่งใบรับรองมาไม่ครบ (ขาดใบกลาง) เบราว์เซอร์จะไปโหลดเองได้ แต่ Python ไม่ทำ
+
+    ฟังก์ชันนี้โหลดใบกลางตามที่อยู่ซึ่งเขียนไว้ในใบรับรองของเว็บ
+    การตรวจความปลอดภัยยังเปิดอยู่ครบ: สายใบรับรองต้องจบที่ผู้ออกที่เครื่องเชื่อถืออยู่แล้ว
+    """
+    leaf = ssl.get_server_certificate((host, 443), timeout=30)   # อ่านแค่ใบรับรอง ยังไม่รับข้อมูล
+    details = subprocess.run(
+        ["openssl", "x509", "-noout", "-text"], input=leaf, capture_output=True, text=True, check=True
+    ).stdout
+    link = re.search(r"CA Issuers - URI:(http\S+)", details).group(1)
+    with urllib.request.urlopen(link, timeout=30) as response:
+        data = response.read()
+    if data.startswith(b"-----BEGIN"):
+        middle = data.decode("ascii")
+    else:
+        middle = ssl.DER_cert_to_PEM_cert(data)
+
+    context = ssl.create_default_context()
+    # ห้ามเชื่อใบกลางเดี่ยว ๆ ต้องต่อไปถึงต้นทางที่เชื่อถือได้เท่านั้น
+    context.verify_flags &= ~getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
+    context.load_verify_locations(cadata=middle)
+    return context
+
+
 def download_air():
-    """ลองทีละลิงก์จนกว่าจะได้"""
-    for url in AIR_URLS:
-        try:
-            return json.loads(download(url))
-        except Exception as error:
-            print(url.split(":")[0], "ไม่สำเร็จ:", getattr(error, "reason", type(error).__name__))
-    raise ValueError("ต่อ Air4Thai ไม่ได้")
+    try:
+        return json.loads(download(AIR_URL))
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, ssl.SSLCertVerificationError):
+            raise
+    return json.loads(download(AIR_URL, context_with_missing_certificate(AIR_HOST)))
 
 
 def save_air():
@@ -118,7 +144,7 @@ def save_air():
                 }
             )
     except Exception as error:
-        print("Air4Thai ดึงไม่สำเร็จ:", type(error).__name__)
+        print("Air4Thai ดึงไม่สำเร็จ:", getattr(error, "reason", type(error).__name__))
         result["ok"] = False
     with open(AIR_FILE, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)
