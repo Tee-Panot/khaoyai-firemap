@@ -1,0 +1,34 @@
+name: daily-summary
+
+on:
+  schedule:
+    - cron: "17 21 * * *"     # 04:17 น. ตามเวลาไทย เผื่อ GitHub รันช้า แล้วสคริปต์รอส่งตอน 06:00
+  workflow_dispatch:
+    inputs:
+      send_test:
+        description: "ส่งข้อความทดสอบเข้า Telegram จริง (ไม่ติ๊ก = แค่แสดงใน log)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Daily summary
+        run: python summary.py
+        env:
+          SEND: ${{ github.event_name == 'schedule' || inputs.send_test }}
+          TEST: ${{ inputs.send_test }}
+          FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
