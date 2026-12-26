@@ -56,8 +56,12 @@ def make_message(points, stations):
     for number, p in enumerate(points[:MAX_POINTS], 1):
         zone = "ในเขตอุทยาน" if p["zone"] == "park" else "แนวกันชน 500 ม."
         name, km = nearest_station(p, stations)
+        area = ""
+        if p.get("district"):          # แหล่งสำรอง FIRMS ไม่มีชื่อตำบล อำเภอ จังหวัด
+            area = f'ต.{p["subdistrict"]} อ.{p["district"]} จ.{p["province"]}\n'
         lines.append(
             f'\n{number}) {zone} · {p["time"]} น. ({p["satellite"]})\n'
+            f'{area}'
             f'ใกล้ {name} ประมาณ {km:.1f} กม. (เส้นตรง)\n'
             f'https://www.google.com/maps?q={p["lat"]:.5f},{p["lon"]:.5f}'
         )
