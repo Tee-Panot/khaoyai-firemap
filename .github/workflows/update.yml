@@ -1,0 +1,45 @@
+name: update-map
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # ทุกชั่วโมง นาทีที่ 17
+  push:
+    branches: [main]
+  workflow_dispatch:        # กดรันเองได้
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch hotspots
+        run: python fetch.py
+        env:
+          FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+      - name: Save boundary file (first run only)
+        run: |
+          git add site/khaoyai.geojson
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "add Khao Yai boundary"
+            git push
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
