@@ -14,7 +14,10 @@ BOUNDARY_FILE = "site/khaoyai.geojson"   # แนวเขตทางการ
 BUFFER_FILE = "site/buffer500.geojson"   # แนวเขตขยายออกไป 500 ม.
 OUTPUT_FILE = "site/hotspots.json"
 AIR_FILE = "site/air.json"
-AIR_URL = "https://air4thai.pcd.go.th/services/getNewAQI_JSON.php"
+AIR_URLS = [
+    "https://air4thai.pcd.go.th/services/getNewAQI_JSON.php",
+    "http://air4thai.pcd.go.th/services/getNewAQI_JSON.php",   # สำรอง (ข้อมูลสาธารณะ ไม่มี key)
+]
 THAI_TIME = timezone(timedelta(hours=7))
 
 
@@ -82,11 +85,21 @@ def get_hotspots(key, source, park, buffer):
     return points
 
 
+def download_air():
+    """ลองทีละลิงก์จนกว่าจะได้"""
+    for url in AIR_URLS:
+        try:
+            return json.loads(download(url))
+        except Exception as error:
+            print(url.split(":")[0], "ไม่สำเร็จ:", getattr(error, "reason", type(error).__name__))
+    raise ValueError("ต่อ Air4Thai ไม่ได้")
+
+
 def save_air():
     """ดึง PM2.5 จากสถานีตรวจวัดของ Air4Thai (กรมควบคุมมลพิษ) เฉพาะสถานีรอบเขาใหญ่"""
     result = {"ok": True, "stations": []}
     try:
-        for s in json.loads(download(AIR_URL))["stations"]:
+        for s in download_air()["stations"]:
             lat = float(s["lat"])
             lon = float(s["long"])
             if not (13.7 <= lat <= 15.2 and 100.6 <= lon <= 102.4):
