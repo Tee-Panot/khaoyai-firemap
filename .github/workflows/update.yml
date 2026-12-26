@@ -2,10 +2,15 @@ name: update-map
 
 on:
   schedule:
-    - cron: "17 * * * *"   # ทุกชั่วโมง นาทีที่ 17
+    - cron: "7,37 * * * *"   # ทุกครึ่งชั่วโมง
   push:
     branches: [main]
-  workflow_dispatch:        # กดรันเองได้
+  workflow_dispatch:          # กดรันเองได้
+    inputs:
+      test_alert:
+        description: "ส่งข้อความทดสอบเข้า Telegram/LINE"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -23,6 +28,8 @@ jobs:
       name: github-pages
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -30,16 +37,27 @@ jobs:
         run: python fetch.py
         env:
           FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
-      - name: Save boundary file (first run only)
-        run: |
-          git add site/khaoyai.geojson
-          if ! git diff --cached --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "add Khao Yai boundary"
-            git push
-          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
       - uses: actions/deploy-pages@v4
+      - name: Send alerts
+        run: python alerts.py
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LINE_CHANNEL_TOKEN: ${{ secrets.LINE_CHANNEL_TOKEN }}
+          TEST_ALERT: ${{ inputs.test_alert }}
+      - name: Remember sent alerts
+        if: always()
+        run: |
+          if [ -f state/alerted.json ]; then
+            git add state/alerted.json
+            if ! git diff --cached --quiet; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git commit -m "remember sent alerts"
+              git pull --rebase
+              git push
+            fi
+          fi
