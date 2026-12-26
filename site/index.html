@@ -42,7 +42,7 @@ const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const topo = L.tileLayer(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: '&copy; Esri' }).addTo(map);
 const satellite = L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: '&copy; Esri' });
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap' });
-map.attributionControl.addAttribution('NASA FIRMS · Windy.com · CAMS (Open-Meteo) · Air4Thai');
+map.attributionControl.addAttribution('WFSRU/ThaiREN · NASA FIRMS · Windy.com · CAMS (Open-Meteo) · Air4Thai');
 
 const stationLayer = L.layerGroup().addTo(map);
 const hotspotLayer = L.layerGroup().addTo(map);
@@ -97,11 +97,11 @@ async function showHotspots() {
   for (const p of data.points) {
     const inPark = p.zone === 'park';
     L.circleMarker([p.lat, p.lon], { radius: 7, color: inPark ? '#b91c1c' : '#c2410c', fillColor: inPark ? '#ef4444' : '#fb923c', fillOpacity: 0.85 })
-      .bindPopup(`${inPark ? 'ในเขตอุทยาน' : 'แนวกันชน 500 ม.'}<br>${p.time} น.<br>ดาวเทียม ${p.satellite}<br>ความเชื่อมั่น ${p.confidence}<br>FRP ${p.frp} MW`)
+      .bindPopup(`${inPark ? 'ในเขตอุทยาน' : 'แนวกันชน 500 ม.'}<br>${p.time} น.<br>ดาวเทียม ${p.satellite}<br>ความเชื่อมั่น ${p.confidence}${p.frp == null ? '' : `<br>FRP ${p.frp} MW`}`)
       .addTo(hotspotLayer);
   }
   const parkCount = data.points.filter(p => p.zone === 'park').length;
-  let text = `จุดความร้อน: ในเขต ${parkCount} · แนวกันชน ${data.points.length - parkCount} (ย้อนหลัง ${data.days} วันตามเวลา UTC) · อัปเดต ${data.updated} น.`;
+  let text = `จุดความร้อน: ในเขต ${parkCount} · แนวกันชน ${data.points.length - parkCount} (ย้อนหลัง ${data.days} วัน) · แหล่งข้อมูล: ${data.source === 'firms' ? 'NASA FIRMS (สำรอง)' : 'WFSRU/ThaiREN'} · อัปเดต ${data.updated} น.`;
   if (data.failed.length) text += ` · ข้อมูลไม่ครบ: ${data.failed.join(', ')}`;
   document.getElementById('status').textContent = text;
 }
